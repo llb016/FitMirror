@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FitMirror · AI 姿态训练与动作计数助手</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">FM</div>
+      <div>
+        <h1>FitMirror</h1>
+        <p>基于 MediaPipe Pose 的姿态训练与动作计数助手</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="pill" id="mode-pill">检测中…</span>
+      <button class="btn ghost" id="guide-btn" type="button">使用指南</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-card card">
+      <div class="stage-head">
+        <div>
+          <span class="eyebrow">实时画面</span>
+          <h2 id="stage-title">深蹲训练</h2>
+        </div>
+        <div class="stage-badges">
+          <span class="badge" id="phase-badge">待开始</span>
+          <span class="badge soft" id="angle-badge">角度 --°</span>
+        </div>
+      </div>
+
+      <div class="video-wrap" id="video-wrap">
+        <img id="feed" src="{{ url_for('video_feed') }}" alt="实时姿态检测画面">
+        <div class="video-top-overlay">
+          <span class="live-dot" id="live-dot"></span>
+          <span id="live-label">等待开始</span>
+        </div>
+        <div class="feedback-bar" id="feedback-bar">点击「开始训练」，站到画面中央让全身入镜</div>
+        <div class="blocking-hint hidden" id="blocking-hint">
+          <div class="blocking-icon">!</div>
+          <h3 id="blocking-title">摄像头不可用</h3>
+          <p id="blocking-text"></p>
+          <div class="blocking-actions">
+            <button class="btn ghost" id="switch-camera-btn" type="button">切换摄像头</button>
+            <button class="btn ghost" id="retry-btn" type="button">重试</button>
+            <button class="btn primary" id="hint-upload-btn" type="button">选择视频文件</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="progress-row">
+        <div class="progress-label">
+          <span>训练进度</span>
+          <strong id="progress-text">0 / 20</strong>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      </div>
+    </section>
+
+    <aside class="control-card card">
+      <div class="section-title">
+        <span class="eyebrow">训练设置</span>
+        <h2>选择动作</h2>
+      </div>
+      <div class="exercise-grid" id="exercise-grid"></div>
+
+      <div class="setting-row">
+        <label for="target-input">目标次数 / 目标秒数</label>
+        <div class="stepper">
+          <button type="button" class="step-btn" id="target-minus" aria-label="减少">−</button>
+          <input id="target-input" type="number" min="1" max="200" value="20">
+          <button type="button" class="step-btn" id="target-plus" aria-label="增加">+</button>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button class="btn primary" id="start-btn" type="button">开始训练</button>
+        <button class="btn" id="reset-btn" type="button">重置</button>
+        <button class="btn" id="finish-btn" type="button">结束并保存</button>
+      </div>
+
+      <div class="divider"></div>
+      <div class="source-tabs" id="source-tabs">
+        <button type="button" class="source-tab active" data-source="camera">摄像头实时</button>
+        <button type="button" class="source-tab" data-source="video">视频文件演示</button>
+      </div>
+
+      <div id="camera-panel">
+        <div class="setting-row compact">
+          <label for="camera-select">摄像头设备</label>
+          <select id="camera-select">
+            <option value="0">摄像头 0（默认）</option>
+            <option value="1">摄像头 1</option>
+            <option value="2">摄像头 2</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="video-panel" class="hidden">
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="video-file" accept="video/*,.mp4,.mov,.avi,.mkv,.webm" hidden>
+          <strong id="video-filename">拖入或点击上传动作视频</strong>
+          <span>支持 MP4 / MOV / AVI / WEBM，逐帧运行 MediaPipe 真实姿态识别</span>
+        </div>
+        <div class="seek-row">
+          <span id="video-current">00:00</span>
+          <input type="range" id="video-seek" min="0" max="100" step="0.1" value="0">
+          <span id="video-total">00:00</span>
+        </div>
+        <div class="setting-row compact">
+          <div class="video-options">
+            <label class="switch"><input type="checkbox" id="loop-toggle" checked><span>循环播放</span></label>
+            <label class="switch">倍速
+              <select id="speed-select">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2×</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="record-row">
+          <button class="btn small" id="record-btn" type="button">● 录制带骨架视频</button>
+          <span id="record-status" class="record-status"></span>
+        </div>
+        <div id="recordings-list" class="recordings-list hidden"></div>
+      </div>
+
+      <div class="toggles">
+        <label class="switch"><input type="checkbox" id="skeleton-toggle" checked><span>显示骨架</span></label>
+        <label class="switch"><input type="checkbox" id="mirror-toggle" checked><span>镜像画面</span></label>
+        <label class="switch"><input type="checkbox" id="voice-toggle"><span>语音播报</span></label>
+      </div>
+      <p class="tip" id="exercise-desc"></p>
+    </aside>
+
+    <section class="metrics-card card">
+      <div class="section-title inline">
+        <span class="eyebrow">实时数据</span>
+        <h2>本次训练</h2>
+      </div>
+      <div class="metric-grid">
+        <div class="metric"><span id="m-reps">0</span><label id="m-reps-label">完成次数</label></div>
+        <div class="metric"><span id="m-good">0</span><label>标准次数</label></div>
+        <div class="metric"><span id="m-score">100</span><label>姿态评分</label></div>
+        <div class="metric"><span id="m-time">0s</span><label>已用时长</label></div>
+        <div class="metric"><span id="m-kcal">0.0</span><label>估算消耗(kcal)</label></div>
+      </div>
+      <div class="cues-box">
+        <h3>动作纠正提示</h3>
+        <ul id="cues-list"><li>开始训练后将在此显示实时姿态建议</li></ul>
+      </div>
+    </section>
+
+    <section class="report-card card">
+      <div class="section-title inline">
+        <div><span class="eyebrow">训练档案</span><h2>历史记录与统计</h2></div>
+        <div class="report-actions">
+          <button class="btn small ghost" id="export-btn" type="button">导出 CSV</button>
+          <button class="btn small ghost" id="clear-btn" type="button">清空</button>
+        </div>
+      </div>
+      <div class="report-summary" id="report-summary"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>时间</th><th>动作</th><th>次数/时长</th><th>标准率</th><th>评分</th></tr></thead>
+          <tbody id="history-body"><tr><td colspan="5" class="empty">暂无训练记录，完成一次训练后点击「结束并保存」</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal hidden" id="guide-modal">
+    <div class="modal-card">
+      <div class="modal-head"><h2>3 步开始你的训练</h2><button class="close-btn" id="close-guide" type="button">×</button></div>
+      <ol class="guide-list">
+        <li><strong>选择输入源</strong><p>可直接用摄像头实时训练；也可以上传手机录制的动作视频，Demo 模式会逐帧做真实 MediaPipe 姿态识别，无需摄像头。</p></li>
+        <li><strong>选择动作并设定目标</strong><p>支持深蹲、俯卧撑、开合跳与平板支撑。计数型动作设定目标次数，平板支撑设定目标秒数。</p></li>
+        <li><strong>开始训练，录制演示</strong><p>画面实时绘制骨架并给出角度与纠错建议；点「录制带骨架视频」可导出带中文提示条的 MP4 用于课程演示，训练记录也可导出 CSV。</p></li>
+      </ol>
+      <p class="guide-note">隐私说明：视频仅在本地浏览器与本机 Python 服务之间处理，不上传云端；只有主动点击录制才会保存 MP4 到本机 data/recordings。</p>
+      <div class="modal-actions">
+        <button class="btn ghost" id="demo-btn" type="button">进入视频演示模式</button>
+        <button class="btn primary" id="got-it-btn" type="button">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
