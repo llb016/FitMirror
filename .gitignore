@@ -7,3 +7,11 @@ venv/
 .DS_Store
 data/uploads/
 data/recordings/
+FitMirrorData/
+build/
+dist/
+*.spec
+pyinstaller.log
+mobile-app/node_modules/
+mobile-app/android/
+/pose_landmarker_lite.task

@@ -17,6 +17,7 @@
     </div>
     <div class="topbar-actions">
       <span class="pill" id="mode-pill">检测中…</span>
+      <button class="btn ghost" id="phone-btn" type="button">手机连接</button>
       <button class="btn ghost" id="guide-btn" type="button">使用指南</button>
     </div>
   </header>
@@ -188,6 +189,25 @@
       <div class="modal-actions">
         <button class="btn ghost" id="demo-btn" type="button">进入视频演示模式</button>
         <button class="btn primary" id="got-it-btn" type="button">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="phone-modal">
+    <div class="modal-card phone-modal-card">
+      <div class="modal-head"><h2>手机端连接</h2><button class="close-btn" id="close-phone" type="button">×</button></div>
+      <div class="phone-pair">
+        <div class="qr-box" id="phone-qr">正在生成二维码…</div>
+        <div class="phone-pair-info">
+          <p>手机与电脑连<b>同一个 Wi-Fi / 局域网</b>，用手机相机扫二维码，或在手机浏览器打开：</p>
+          <div class="phone-url" id="phone-url">--</div>
+          <p class="guide-note" id="phone-https-note">二维码为 <b>HTTPS</b> 安全地址，首次打开会提示「您的连接不是私密连接」（本机自签名证书），点 <b>高级 → 继续前往</b> 即可启用手机实时摄像头。之后点「添加到主屏幕」全屏使用；关闭本窗口不会中断手机连接。</p>
+          <p class="guide-note" id="phone-http-note">普通 HTTP 地址：<span id="phone-http-url">--</span>（仅支持拍/选视频，不支持实时摄像头推流）</p>
+          <div class="phone-actions">
+            <button class="btn ghost small" id="refresh-phone" type="button">刷新地址</button>
+            <button class="btn ghost small" id="shutdown-btn" type="button">退出程序</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

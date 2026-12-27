@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FitMirror">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="icon" href="/icon-192.png">
+  <title>FitMirror · AI 姿态训练</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body>
+<div class="app">
+  <header class="m-top">
+    <div class="m-brand">
+      <span class="m-logo">FM</span>
+      <div><strong>FitMirror</strong><small id="conn-badge">连接中…</small></div>
+    </div>
+    <button class="icon-btn" id="m-help" type="button" aria-label="帮助">?</button>
+  </header>
+
+  <div class="secure-banner hidden" id="secure-banner">
+    <span>当前 HTTP 连接，浏览器禁止调用手机摄像头</span>
+    <a id="secure-link" href="#">切换到 HTTPS 开启实时摄像头 →</a>
+  </div>
+
+  <main class="m-pages">
+    <!-- 训练 -->
+    <section class="page active" id="page-train">
+      <div class="ex-scroll" id="ex-scroll"></div>
+
+      <div class="stage">
+        <img id="feed" src="/video_feed" alt="实时姿态画面">
+        <div class="stage-top">
+          <span class="live"><i id="live-dot"></i><span id="live-label">待机</span></span>
+          <span class="stage-chips"><b id="m-phase">待开始</b><em id="m-angle">角度 --°</em></span>
+        </div>
+        <div class="stage-feedback" id="m-feedback">选择动作并点击「开始训练」</div>
+        <div class="stage-hint hidden" id="m-hint">
+          <strong id="hint-title">提示</strong><p id="hint-text"></p>
+          <div class="hint-actions">
+            <button class="btn-sm" id="hint-retry" type="button">重试</button>
+            <button class="btn-sm primary" id="hint-upload" type="button">拍/选视频</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="progress"><div id="m-progress-fill"></div></div>
+      <div class="progress-label"><span>训练进度</span><strong id="m-progress-text">0 / 20</strong></div>
+
+      <div class="m-metrics">
+        <div class="m-metric"><strong id="m-reps">0</strong><span>次数</span></div>
+        <div class="m-metric"><strong id="m-good">0</strong><span>标准</span></div>
+        <div class="m-metric"><strong id="m-score">100</strong><span>评分</span></div>
+        <div class="m-metric"><strong id="m-time">0s</strong><span>时长</span></div>
+        <div class="m-metric"><strong id="m-kcal">0.0</strong><span>千卡</span></div>
+      </div>
+
+      <div class="m-controls">
+        <button class="btn-main" id="m-start" type="button">开始训练</button>
+        <button class="btn-sub" id="m-reset" type="button">重置</button>
+        <button class="btn-sub" id="m-finish" type="button">保存</button>
+      </div>
+
+      <div class="block-title">输入源</div>
+      <div class="source-strip" id="source-strip">
+        <button type="button" class="active" data-source="video">拍/选视频</button>
+        <button type="button" data-source="camera">电脑摄像头</button>
+        <button type="button" data-source="phone">手机实时</button>
+        <button type="button" data-source="synthetic">模拟</button>
+      </div>
+
+      <div class="video-panel" id="video-panel">
+        <input type="file" id="m-file" accept="video/*" capture="user" hidden>
+        <button class="upload-btn" id="m-pick" type="button">＋ 拍摄或选择动作视频</button>
+        <div class="seek-row">
+          <span id="m-cur">00:00</span>
+          <input type="range" id="m-seek" min="0" max="100" step="0.1" value="0">
+          <span id="m-total">00:00</span>
+        </div>
+        <div class="record-row">
+          <button class="btn-sm" id="m-record" type="button">● 录制带骨架视频</button>
+          <span id="m-record-status"></span>
+        </div>
+      </div>
+      <div class="phone-panel hidden" id="phone-panel">
+        <p>手机相机画面实时传给电脑识别。仅支持 HTTPS 或 localhost 安全连接；普通局域网 HTTP 请改用「拍/选视频」。</p>
+        <button class="btn-sm primary" id="m-phone-start" type="button">开启手机实时摄像头</button>
+      </div>
+
+      <div class="cues"><h3>动作纠正提示</h3><ul id="m-cues"><li>开始训练后显示实时姿态建议</li></ul></div>
+    </section>
+
+    <!-- 记录 -->
+    <section class="page" id="page-report">
+      <div class="report-summary" id="m-summary"></div>
+      <div class="block-title row">
+        <span>历史记录</span>
+        <span class="row-actions">
+          <button class="btn-sm" id="m-export" type="button">导出 CSV</button>
+          <button class="btn-sm" id="m-clear" type="button">清空</button>
+        </span>
+      </div>
+      <div class="history-list" id="m-history"></div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="page" id="page-settings">
+      <div class="setting-card">
+        <div class="setting-item">
+          <div><strong>目标次数 / 秒数</strong><small>计数型动作按次数，平板支撑按秒数</small></div>
+          <div class="stepper">
+            <button id="m-target-minus" type="button">−</button>
+            <input id="m-target" type="number" min="1" max="200" value="20">
+            <button id="m-target-plus" type="button">+</button>
+          </div>
+        </div>
+        <label class="setting-item"><div><strong>显示骨架</strong><small>画面叠加关键点与连线</small></div><input type="checkbox" id="m-skeleton" checked></label>
+        <label class="setting-item"><div><strong>镜像画面</strong><small>左右翻转，贴合照镜子习惯</small></div><input type="checkbox" id="m-mirror" checked></label>
+        <label class="setting-item"><div><strong>语音播报</strong><small>播报纠错提示（需允许声音）</small></div><input type="checkbox" id="m-voice"></label>
+        <label class="setting-item"><div><strong>视频循环播放</strong><small>视频分析结束后自动重播</small></div><input type="checkbox" id="m-loop" checked></label>
+      </div>
+      <div class="setting-card">
+        <h3>连接信息</h3>
+        <p class="muted">手机与电脑在同一 Wi-Fi / 局域网，识别引擎运行在电脑端，视频与训练记录仅保存在本机。</p>
+        <div class="url-box" id="m-url">--</div>
+        <button class="btn-sm" id="m-refresh-net" type="button">刷新地址</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab active" data-tab="train" type="button"><span>◎</span>训练</button>
+    <button class="tab" data-tab="report" type="button"><span>▤</span>记录</button>
+    <button class="tab" data-tab="settings" type="button"><span>⚙</span>设置</button>
+  </nav>
+</div>
+
+<div class="guide hidden" id="m-guide">
+  <div class="guide-card">
+    <h2>3 步开始训练</h2>
+    <ol>
+      <li><b>选输入源</b><p>点「拍/选视频」可直接调起手机相机录制动作，或选电脑摄像头实时训练。</p></li>
+      <li><b>选动作</b><p>深蹲、俯卧撑、开合跳、平板支撑，设定目标次数或保持秒数。</p></li>
+      <li><b>开始训练</b><p>电脑端运行 MediaPipe 姿态识别，手机实时看骨架、角度与纠错提示，结束可保存并导出 CSV。</p></li>
+    </ol>
+    <p class="muted">安装到主屏：浏览器菜单 →「添加到主屏幕」，即可像 App 一样全屏使用。</p>
+    <button class="btn-main" id="m-guide-close" type="button">知道了</button>
+  </div>
+</div>
+
+<div class="m-toast hidden" id="m-toast"></div>
+<script src="{{ url_for('static', filename='mobile.js') }}"></script>
+</body>
+</html>

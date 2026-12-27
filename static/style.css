@@ -228,6 +228,25 @@ td.empty { text-align: center; color: var(--muted); padding: 24px 10px; }
 }
 .toast.good { background: var(--good); }
 
+/* 手机连接二维码弹窗 */
+.phone-modal-card { width: min(680px, 92vw); }
+.phone-pair { display: flex; gap: 22px; align-items: flex-start; margin-top: 14px; }
+.qr-box {
+  flex: 0 0 210px; width: 210px; height: 210px; border-radius: 14px;
+  border: 1px solid var(--line); background: #fff; display: grid; place-items: center;
+  color: var(--muted); font-size: 12px; overflow: hidden;
+}
+.qr-box img { width: 100%; height: 100%; object-fit: contain; }
+.phone-pair-info { flex: 1; min-width: 0; }
+.phone-pair-info p { margin: 0 0 12px; color: var(--muted); line-height: 1.6; }
+.phone-url {
+  font-family: Consolas, "Courier New", monospace; font-weight: 700; font-size: 15px;
+  color: #1d4fb8; background: var(--accent-soft); padding: 10px 12px;
+  border-radius: 10px; word-break: break-all; margin-bottom: 12px;
+}
+.phone-actions { display: flex; gap: 8px; }
+@media (max-width: 600px) { .phone-pair { flex-direction: column; } }
+
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
   .metric-grid { grid-template-columns: repeat(3, 1fr); }

@@ -10,16 +10,19 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
+import socket
+import sys
 import threading
 import time
 import uuid
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
-from flask import Flask, Response, abort, jsonify, render_template, request, send_file
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
 from pose_engine import (
@@ -33,14 +36,26 @@ from pose_engine import (
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "data")
+IS_FROZEN = bool(getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", None))
+# 只读资源（模板 / 静态文件 / 内置模型）：打包后位于临时解包目录
+RESOURCE_DIR = str(sys._MEIPASS) if IS_FROZEN else BASE_DIR  # type: ignore[attr-defined]
+# 可写数据（训练记录 / 上传视频 / 录制导出）：打包后放在 exe 旁的 FitMirrorData
+DATA_DIR = (
+    os.environ.get("FITMIRROR_DATA_DIR")
+    or (os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "FitMirrorData") if IS_FROZEN
+        else os.path.join(BASE_DIR, "data"))
+)
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 RECORD_DIR = os.path.join(DATA_DIR, "recordings")
 HISTORY_PATH = os.path.join(DATA_DIR, "sessions.json")
 ALLOWED_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
 MAX_UPLOAD_BYTES = 300 * 1024 * 1024
 
-app = Flask(__name__)
+app = Flask(
+    __name__,
+    template_folder=os.path.join(RESOURCE_DIR, "templates"),
+    static_folder=os.path.join(RESOURCE_DIR, "static"),
+)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 
 
@@ -89,7 +104,7 @@ class AppState:
         model_path: Optional[str] = None,
     ) -> None:
         self.lock = threading.RLock()
-        self.source = source if source in ("camera", "video", "synthetic") else "camera"
+        self.source = source if source in ("camera", "video", "synthetic", "phone") else "camera"
         self.camera_index = camera_index
         self.model_path = model_path
         self.detector: Optional[PoseDetector] = None
@@ -121,6 +136,11 @@ class AppState:
         self.video_ended = False
         self._last_frame = None
 
+        # 手机摄像头推流（手机作为输入源，帧由 /api/phone_frame 提交）
+        self.phone_frame = None
+        self.phone_frame_ts = 0.0
+        self.phone_error: Optional[str] = None
+
         # 录制导出
         self.recording = False
         self._writer = None
@@ -136,13 +156,28 @@ class AppState:
     def ensure_detector(self) -> None:
         if self.detector is not None or self.detector_error is not None:
             return
+        from pose_engine import MODEL_NAME, PoseDetector as _PD  # noqa: PLC0415
+        model = self.model_path
+        if model is None:
+            bundled = os.path.join(RESOURCE_DIR, "models", MODEL_NAME)
+            if os.path.isfile(bundled) and os.path.getsize(bundled) > 100_000:
+                model = bundled
+            else:
+                model = _PD.ensure_model(os.path.join(DATA_DIR, "models"))
         try:
-            self.detector = PoseDetector(self.model_path)
+            self.detector = PoseDetector(model)
         except Exception as exc:  # noqa: BLE001 - 启动时应给出可读错误
             self.detector_error = (
                 f"MediaPipe 初始化失败：{exc}。请确认已执行 pip install -r requirements.txt，"
                 "并在联网环境下首次下载 pose_landmarker_lite.task 模型（或用 --model 指定本地模型）。"
             )
+
+    def push_phone_frame(self, frame) -> None:
+        """接收手机摄像头上传的一帧 BGR 图像。"""
+        with self.lock:
+            self.phone_frame = frame
+            self.phone_frame_ts = time.monotonic()
+            self.phone_error = None
 
     def _next_detect_ts(self, dt: float) -> int:
         self._detect_ts_ms += max(1, int(dt * 1000))
@@ -349,7 +384,7 @@ class AppState:
 
     def set_source(self, source: str) -> None:
         with self.lock:
-            if source not in ("camera", "video", "synthetic"):
+            if source not in ("camera", "video", "synthetic", "phone"):
                 raise ValueError("未知输入源")
             if self.cap is not None:
                 self.cap.release()
@@ -361,15 +396,21 @@ class AppState:
             self.session_start = None
             self.video_ended = False
             self.video_error = None
+            self.phone_frame = None
+            self.phone_frame_ts = 0.0
+            self.phone_error = None
             self._last_frame = None
             self.analyzer.reset()
             if source == "camera":
                 self.ensure_camera()
             elif source == "video" and self.video_path and os.path.exists(self.video_path):
                 self.load_video(self.video_path)
+            feedback = {
+                "video": "请上传动作视频",
+                "phone": "已切换到手机摄像头，等待手机画面接入",
+            }.get(source, "已切换输入源")
             self.metrics = FrameMetrics(
-                exercise=self.exercise, mode=EXERCISES[self.exercise].mode,
-                feedback="请上传动作视频" if source == "video" else "已切换输入源",
+                exercise=self.exercise, mode=EXERCISES[self.exercise].mode, feedback=feedback,
             )
 
     def public_state(self) -> Dict:
@@ -396,6 +437,8 @@ class AppState:
                 "playback_speed": self.playback_speed,
                 "video_error": self.video_error,
                 "video_ended": self.video_ended,
+                "phone_error": self.phone_error,
+                "phone_connected": (time.monotonic() - self.phone_frame_ts) < 3.0,
                 "recording": self.recording,
                 "recordings": list_recordings(),
                 "detector_backend": self.detector.backend if self.detector else None,
@@ -512,7 +555,7 @@ def generate_frame():
     import numpy as np  # noqa: PLC0415
 
     placeholder = np.full((480, 640, 3), 18, dtype=np.uint8)
-    cv2.putText(placeholder, "Upload a video to start demo mode", (45, 240),
+    cv2.putText(placeholder, "Waiting for camera / video input", (60, 240),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.75, (220, 220, 220), 2)
 
     while True:
@@ -521,7 +564,27 @@ def generate_frame():
         state._last_frame_ts = wall_ts
         sleep_time = 0.02
 
-        with state.lock:
+        if state.source == "phone":
+            with state.lock:
+                frame = state.phone_frame
+                age = time.monotonic() - state.phone_frame_ts
+            if frame is None or age > 3.0:
+                frame = placeholder
+                landmarks = None
+            else:
+                dt = min(0.25, max(0.03, age))
+                landmarks = None
+                if not state.detector_error:
+                    state.ensure_detector()
+                if state.detector is not None:
+                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    landmarks = state.detector.detect(rgb, state._next_detect_ts(dt))
+                frame = _analyze(frame, dt, landmarks, state.mirror)
+                with state.lock:
+                    state._last_frame = frame
+                sleep_time = 0.03
+        else:
+          with state.lock:
             if state.source == "synthetic":
                 state._demo_clock += wall_dt
                 phase = state._demo_clock * 2.2
@@ -604,6 +667,124 @@ def index():
 @app.route("/video_feed")
 def video_feed():
     return Response(generate_frame(), mimetype="multipart/x-mixed-replace; boundary=frame")
+
+
+def _lan_ips() -> List[str]:
+    ips: List[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect(("8.8.8.8", 80))
+        ip = probe.getsockname()[0]
+        probe.close()
+        if ip and not ip.startswith("127.") and ip not in ips:
+            ips.insert(0, ip)
+    except OSError:
+        pass
+    return ips
+
+
+def _qr_data_uri(text: str) -> Optional[str]:
+    try:
+        import io  # noqa: PLC0415
+        import qrcode  # noqa: PLC0415
+
+        img = qrcode.make(text, box_size=6, border=2)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:  # noqa: BLE001 - 无 qrcode 时地址仍可用
+        return None
+
+
+@app.route("/m")
+def mobile_index():
+    return render_template("mobile.html")
+
+
+@app.route("/manifest.webmanifest")
+def pwa_manifest():
+    return send_from_directory(os.path.join(RESOURCE_DIR, "static"), "manifest.webmanifest",
+                               mimetype="application/manifest+json")
+
+
+@app.route("/sw.js")
+def pwa_sw():
+    return send_from_directory(os.path.join(RESOURCE_DIR, "static"), "sw.js",
+                               mimetype="application/javascript")
+
+
+@app.route("/icon-<int:size>.png")
+def pwa_icon(size: int):
+    if size not in (192, 512):
+        abort(404)
+    return send_from_directory(os.path.join(RESOURCE_DIR, "static"), f"icon-{size}.png")
+
+
+@app.route("/api/network")
+def api_network():
+    port = int(app.config.get("PORT") or (request.host.rsplit(":", 1)[-1] if ":" in request.host else 5000))
+    https_port = app.config.get("HTTPS_PORT")
+    ips = _lan_ips()
+    hosts = ips or ["127.0.0.1"]
+    http_urls = [f"http://{ip}:{port}/m" for ip in hosts]
+    secure_urls = [f"https://{ip}:{https_port}/m" for ip in hosts] if https_port else []
+    primary = (secure_urls or http_urls)[0]
+    return jsonify({
+        "ips": ips,
+        "port": port,
+        "https_port": https_port,
+        "mobile_url": primary,
+        "mobile_urls": secure_urls + http_urls,
+        "http_mobile_url": http_urls[0],
+        "secure_mobile_url": secure_urls[0] if secure_urls else None,
+        "https_available": bool(secure_urls),
+        "qr": _qr_data_uri(primary),
+        "http_qr": _qr_data_uri(http_urls[0]),
+    })
+
+
+@app.route("/api/phone_frame", methods=["POST"])
+def api_phone_frame():
+    import cv2  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    payload = request.get_json(force=True, silent=True) or {}
+    raw = str(payload.get("image", ""))
+    if "," in raw:
+        raw = raw.split(",", 1)[1]
+    if not raw:
+        return jsonify({"error": "缺少图像数据"}), 400
+    try:
+        data = base64.b64decode(raw)
+    except Exception:  # noqa: BLE001
+        return jsonify({"error": "图像编码无效"}), 400
+    frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        return jsonify({"error": "无法解码图像"}), 400
+    h, w = frame.shape[:2]
+    if max(h, w) > 1280:
+        scale = 1280.0 / max(h, w)
+        frame = cv2.resize(frame, (int(w * scale), int(h * scale)))
+    if state.source != "phone":
+        state.set_source("phone")
+    state.push_phone_frame(frame)
+    return jsonify({"ok": True, "width": frame.shape[1], "height": frame.shape[0]})
+
+
+@app.route("/api/shutdown", methods=["POST"])
+def api_shutdown():
+    """仅允许本机请求停止常驻服务（供桌面 App 退出按钮调用）。"""
+    if request.remote_addr not in ("127.0.0.1", "::1"):
+        abort(403)
+    threading.Timer(0.3, lambda: os._exit(0)).start()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/state")
@@ -689,13 +870,14 @@ def api_report():
 def main():
     global state
     parser = argparse.ArgumentParser(description="FitMirror 姿态训练助手")
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default="0.0.0.0", help="监听地址，默认 0.0.0.0 以便手机连接")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--camera", type=int, default=0, help="摄像头索引，默认 0")
     parser.add_argument("--demo", action="store_true", help="视频文件演示模式：上传真实视频逐帧分析")
     parser.add_argument("--video", default=None, help="启动时直接载入本地视频文件路径")
     parser.add_argument("--synthetic", action="store_true", help="模拟关键点模式（无摄像头/视频时自检用）")
     parser.add_argument("--model", default=None, help="本地 pose_landmarker_lite.task 路径")
+    parser.add_argument("--https-port", type=int, default=5001, help="手机摄像头 HTTPS 端口，0 表示关闭")
     args = parser.parse_args()
 
     if args.video:
@@ -709,8 +891,34 @@ def main():
 
     state = AppState(camera_index=args.camera, source=source, video_path=video_path, model_path=args.model)
     mode_label = {"camera": "摄像头实时检测", "video": "真实视频文件分析", "synthetic": "模拟关键点"}[source]
-    print(f"[FitMirror] 启动中：http://{args.host}:{args.port}  模式={mode_label}")
-    app.run(host=args.host, port=args.port, threaded=True, debug=False)
+    app.config["PORT"] = args.port
+    print(f"[FitMirror] 启动中：http://127.0.0.1:{args.port}  模式={mode_label}", flush=True)
+    from werkzeug.serving import make_server  # noqa: PLC0415
+    import certs  # noqa: PLC0415
+
+    servers = [make_server(args.host, args.port, app, threaded=True)]
+    labels = [f"HTTP {args.port}"]
+    pair = certs.ensure_cert(_lan_ips()) if args.https_port else None
+    if pair:
+        try:
+            servers.append(make_server(args.host, args.https_port, app, threaded=True, ssl_context=pair))
+            app.config["HTTPS_PORT"] = args.https_port
+            labels.append(f"HTTPS {args.https_port}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[FitMirror] HTTPS 启动失败（不影响 HTTP）：{exc}", flush=True)
+    for label in labels:
+        print(f"[FitMirror] 服务已启动：{label}", flush=True)
+    for url in [(f"https://{ip}:{args.https_port}/m" if app.config.get("HTTPS_PORT") else f"http://{ip}:{args.port}/m") for ip in _lan_ips()]:
+        print(f"[FitMirror] 手机端：{url}", flush=True)
+    threads = [threading.Thread(target=srv.serve_forever, daemon=True) for srv in servers]
+    for t in threads:
+        t.start()
+    try:
+        for t in threads:
+            t.join()
+    except KeyboardInterrupt:
+        for srv in servers:
+            srv.shutdown()
 
 
 if __name__ == "__main__":

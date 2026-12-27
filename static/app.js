@@ -322,6 +322,32 @@ function bindEvents() {
     } catch (e) { toast(e.message); }
   };
 
+  const loadPhonePair = async () => {
+    try {
+      const net = await fetch('/api/network').then((r) => r.json());
+      $('phone-url').textContent = net.mobile_url;
+      $('phone-http-url').textContent = net.http_mobile_url || net.mobile_url;
+      $('phone-https-note').classList.toggle('hidden', !net.https_available);
+      $('phone-http-note').classList.toggle('hidden', !net.https_available);
+      $('phone-qr').innerHTML = net.qr
+        ? `<img src="${net.qr}" alt="手机端连接二维码">`
+        : '<span>无法生成二维码，请直接输入下方地址</span>';
+    } catch (_) {
+      $('phone-url').textContent = '获取地址失败';
+    }
+  };
+  $('phone-btn').onclick = () => {
+    $('phone-modal').classList.remove('hidden');
+    loadPhonePair();
+  };
+  $('close-phone').onclick = () => $('phone-modal').classList.add('hidden');
+  $('refresh-phone').onclick = loadPhonePair;
+  $('shutdown-btn').onclick = async () => {
+    if (!confirm('确定退出 FitMirror 吗？退出后手机端也将无法连接。')) return;
+    try { await fetch('/api/shutdown', { method: 'POST' }); } catch (_) {}
+    document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:#69788f;font-size:16px">FitMirror 已退出，可关闭此窗口</div>';
+  };
+
   $('guide-btn').onclick = () => $('guide-modal').classList.remove('hidden');
   $('close-guide').onclick = () => $('guide-modal').classList.add('hidden');
   $('got-it-btn').onclick = () => $('guide-modal').classList.add('hidden');

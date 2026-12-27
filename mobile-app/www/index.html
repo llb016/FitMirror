@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>FitMirror · 连接电脑端</title>
+  <style>
+    :root { --bg:#0b1020; --card:#151d33; --line:#2a3655; --ink:#eef3ff; --muted:#93a3c4; --accent:#4b8bff; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink);
+      font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; display:flex; align-items:center; justify-content:center; padding:20px; }
+    .box { width:100%; max-width:380px; background:var(--card); border:1px solid var(--line); border-radius:22px; padding:24px; }
+    .logo { width:52px; height:52px; border-radius:16px; background:linear-gradient(135deg,#3b82f6,#7c5cff);
+      display:grid; place-items:center; font-weight:800; font-size:20px; margin-bottom:14px; }
+    h1 { font-size:20px; margin:0 0 6px; }
+    p { color:var(--muted); font-size:13px; line-height:1.6; margin:0 0 16px; }
+    input { width:100%; border:1px solid var(--line); background:#0e1529; color:var(--ink);
+      border-radius:12px; padding:13px 14px; font-size:14px; outline:none; }
+    input:focus { border-color:var(--accent); }
+    .row { display:flex; gap:8px; margin-top:12px; }
+    button { border:none; border-radius:12px; padding:13px 14px; font-weight:700; font-size:14px; }
+    .primary { flex:1.4; background:linear-gradient(135deg,#3b82f6,#6366f1); color:#fff; }
+    .ghost { flex:1; background:#1c2742; color:var(--ink); border:1px solid var(--line); }
+    #qr { margin-top:16px; display:none; }
+    #reader { border-radius:12px; overflow:hidden; }
+    .msg { margin-top:12px; font-size:12px; color:#ff9c9c; min-height:18px; }
+    .tip { font-size:11px; color:var(--muted); margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="logo">FM</div>
+    <h1>连接 FitMirror 电脑端</h1>
+    <p>手机与电脑连接同一 Wi-Fi / 局域网，扫描电脑端「手机连接」里的二维码，或输入电脑显示的地址。</p>
+    <input id="url" type="url" placeholder="例如 http://10.136.123.49:5000" autocomplete="off">
+    <div class="row">
+      <button class="primary" id="go" type="button">连接</button>
+      <button class="ghost" id="scan" type="button">扫码连接</button>
+    </div>
+    <div class="msg" id="msg"></div>
+    <div id="qr"><div id="reader"></div></div>
+    <p class="tip">姿态识别运行在电脑端；训练视频与记录仅保存在本机，不上传云端。</p>
+  </div>
+  <script src="html5-qrcode.min.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const saved = localStorage.getItem('fm_host');
+    if (saved) $('url').value = saved;
+
+    function normalize(text) {
+      try {
+        const u = new URL(text.trim());
+        if (u.pathname === '/m') return u.origin;
+        return u.origin + (u.pathname === '/' ? '' : u.pathname.replace(/\/$/, ''));
+      } catch (_) { return text.trim().replace(/\/+$/, ''); }
+    }
+    async function connect(text) {
+      const host = normalize(text);
+      $('msg').textContent = '正在连接…';
+      try {
+        const r = await fetch(host + '/api/state', { signal: AbortSignal.timeout(5000) });
+        if (!r.ok) throw new Error('服务无响应');
+        localStorage.setItem('fm_host', host);
+        location.href = host + '/m';
+      } catch (e) {
+        $('msg').textContent = '连不上 ' + host + '，请检查电脑端是否运行、是否同一 Wi-Fi';
+      }
+    }
+    $('go').onclick = () => connect($('url').value);
+    $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') connect($('url').value); });
+
+    let scanner = null;
+    $('scan').onclick = async () => {
+      if (scanner) { scanner.stop(); scanner.clear(); scanner = null; $('qr').style.display = 'none'; $('scan').textContent = '扫码连接'; return; }
+      if (typeof Html5Qrcode === 'undefined') { $('msg').textContent = '扫码组件未加载'; return; }
+      $('qr').style.display = 'block';
+      $('scan').textContent = '停止扫码';
+      scanner = new Html5Qrcode('reader');
+      try {
+        await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: 220 },
+          (text) => { if (scanner) { scanner.stop().catch(()=>{}); scanner = null; } connect(text); },
+          () => {});
+      } catch (e) {
+        $('msg').textContent = '无法开启相机，请允许相机权限或手动输入地址';
+        $('qr').style.display = 'none'; $('scan').textContent = '扫码连接';
+      }
+    };
+  </script>
+</body>
+</html>

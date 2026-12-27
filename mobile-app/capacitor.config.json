@@ -1,0 +1,18 @@
+{
+  "appId": "com.fitmirror.app",
+  "appName": "FitMirror",
+  "webDir": "www",
+  "server": {
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0b1020"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "backgroundColor": "#0b1020"
+    }
+  }
+}
