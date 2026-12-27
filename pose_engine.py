@@ -26,6 +26,33 @@ MODEL_URL = (
 )
 MODEL_NAME = "pose_landmarker_lite.task"
 
+
+def _ascii_model_path(path: str) -> str:
+    """MediaPipe Tasks 在 Windows 下打不开含非 ASCII 字符的路径，需复制到纯英文目录。"""
+    if os.name != "nt" or path.isascii():
+        return path
+    import hashlib  # noqa: PLC0415
+    import shutil  # noqa: PLC0415
+
+    base = None
+    for candidate in (os.environ.get("PUBLIC"), os.environ.get("ProgramData"), "C:/"):
+        if candidate and candidate.isascii() and os.path.isdir(candidate):
+            base = candidate
+            break
+    if base is None:
+        return path
+    digest = hashlib.sha256(os.path.abspath(path).encode("utf-8")).hexdigest()[:12]
+    folder = os.path.join(base, "fitmirror_models", digest)
+    cached = os.path.join(folder, os.path.basename(path))
+    try:
+        if not os.path.exists(cached) or os.path.getsize(cached) != os.path.getsize(path):
+            os.makedirs(folder, exist_ok=True)
+            shutil.copy2(path, cached)
+        return cached
+    except OSError:
+        return path
+
+
 Point = Tuple[float, float]
 Landmarks = Sequence[Point]
 
@@ -450,7 +477,7 @@ class PoseDetector:
         from mediapipe.tasks import python as mp_python  # noqa: PLC0415
         from mediapipe.tasks.python import vision  # noqa: PLC0415
 
-        path = model_path or self.ensure_model()
+        path = _ascii_model_path(model_path or self.ensure_model())
         options = vision.PoseLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_path=path),
             running_mode=vision.RunningMode.VIDEO,
