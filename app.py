@@ -120,6 +120,7 @@ class AppState:
         self.metrics = FrameMetrics(exercise=self.exercise, mode="rep", feedback="点击「开始训练」进入检测")
         self.session_start: Optional[float] = None
         self._last_frame_ts = time.perf_counter()
+        self._last_feed_ts = 0.0
         self._demo_clock = 0.0
         self._detect_ts_ms = 0
 
@@ -199,6 +200,17 @@ class AppState:
         self.cap = cap
         self.camera_error = None
         return cap
+
+    def release_idle_camera(self, idle_sec: float = 2.5) -> None:
+        """无人观看画面且未开始训练时释放摄像头，避免后台常驻占用。"""
+        with self.lock:
+            if self.cap is None or self.running:
+                return
+            if time.monotonic() - self._last_feed_ts < idle_sec:
+                return
+            self.cap.release()
+            self.cap = None
+            self.camera_error = None
 
     def set_camera(self, index: int) -> None:
         with self.lock:
@@ -527,6 +539,21 @@ def list_recordings() -> List[Dict]:
 state: AppState
 
 
+def _camera_watchdog():
+    """后台定期检查并释放闲置摄像头（窗口关闭 / 停止训练后）。"""
+    while True:
+        time.sleep(1.0)
+        cur = globals().get("state")
+        if cur is not None:
+            try:
+                cur.release_idle_camera(2.5)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+threading.Thread(target=_camera_watchdog, daemon=True, name="FitMirrorCameraWatchdog").start()
+
+
 def _analyze(frame, dt: float, landmarks, mirror: bool):
     """更新指标并绘制叠加画面；录制时额外写带中文 HUD 的帧。"""
     import cv2  # noqa: PLC0415
@@ -559,6 +586,7 @@ def generate_frame():
                 cv2.FONT_HERSHEY_SIMPLEX, 0.75, (220, 220, 220), 2)
 
     while True:
+        state._last_feed_ts = time.monotonic()
         wall_ts = time.perf_counter()
         wall_dt = min(0.25, wall_ts - state._last_frame_ts)
         state._last_frame_ts = wall_ts
@@ -790,6 +818,19 @@ def api_shutdown():
 @app.route("/api/state")
 def api_state():
     return jsonify(state.public_state())
+
+
+@app.route("/api/camera_status")
+def api_camera_status():
+    with state.lock:
+        cap = state.cap
+        open_ = bool(cap is not None and cap.isOpened())
+    return jsonify({
+        "camera_open": open_,
+        "source": state.source,
+        "running": state.running,
+        "feed_idle_sec": round(time.monotonic() - state._last_feed_ts, 1),
+    })
 
 
 @app.route("/api/control", methods=["POST"])
