@@ -1,6 +1,6 @@
 """FitMirror 桌面应用入口（双击 FitMirror.exe 启动）。
 
-架构：后台常驻服务进程 + pywebview 原生窗口。
+架构：后台常驻服务进程 + 独立应用窗口（Edge App 模式，无地址栏）。
 窗口关闭后服务仍在运行，手机端可继续通过局域网连接；
 要彻底退出程序，点桌面端「手机连接 → 退出程序」。
 """
@@ -16,11 +16,30 @@ import threading
 import time
 import urllib.request
 
-import webview
 from werkzeug.serving import make_server
 
 HOST = os.environ.get("FITMIRROR_HOST", "0.0.0.0")
 DEFAULT_PORT = int(os.environ.get("FITMIRROR_PORT", "5000"))
+
+EDGE_CANDIDATES = [
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+]
+
+
+def _data_dir() -> str:
+    if os.environ.get("FITMIRROR_DATA_DIR"):
+        return os.environ["FITMIRROR_DATA_DIR"]
+    if getattr(sys, "frozen", False):
+        return os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "FitMirrorData")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "FitMirrorData")
+
+
+def _find_edge():
+    for path in EDGE_CANDIDATES:
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 def _port_open(port: int) -> bool:
@@ -68,9 +87,8 @@ def serve_only(port: int) -> None:
     for label in labels:
         print(f"[FitMirror Service] 已启动 · {label}", flush=True)
     for ip in core._lan_ips():
-        line = f"[FitMirror Service] 手机端：https://{ip}:{core.app.config['HTTPS_PORT']}/m" if core.app.config.get("HTTPS_PORT") else ""
-        if line:
-            print(line, flush=True)
+        if core.app.config.get("HTTPS_PORT"):
+            print(f"[FitMirror Service] 手机端：https://{ip}:{core.app.config['HTTPS_PORT']}/m", flush=True)
 
     threads = [
         threading.Thread(target=srv.serve_forever, daemon=True, name=f"FitMirror-{i}")
@@ -130,10 +148,31 @@ def main() -> None:
 
     port = ensure_service()
     print(f"[FitMirror App] 窗口已启动 · 服务端口 {port}（关闭窗口不影响手机连接）", flush=True)
+    url = f"http://127.0.0.1:{port}/"
 
-    window = webview.create_window(
+    edge = _find_edge()
+    if edge:
+        profile = os.path.join(_data_dir(), "edge-profile")
+        os.makedirs(profile, exist_ok=True)
+        cmd = [
+            edge,
+            f"--app={url}",
+            "--window-size=1360,880",
+            "--window-position=80,40",
+            f"--user-data-dir={profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-features=Translate",
+        ]
+        subprocess.Popen(cmd, close_fds=True)
+        return
+
+    # 没有 Edge 时退回 pywebview
+    import webview  # noqa: PLC0415
+
+    webview.create_window(
         title="FitMirror · AI 姿态训练",
-        url=f"http://127.0.0.1:{port}/",
+        url=url,
         width=1360,
         height=880,
         min_size=(1040, 680),
@@ -141,7 +180,6 @@ def main() -> None:
         text_select=False,
     )
     webview.start()
-    # 仅关闭窗口，后台服务继续常驻
 
 
 if __name__ == "__main__":

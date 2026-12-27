@@ -312,9 +312,21 @@ async function checkSecure() {
   } catch (_) { /* 忽略 */ }
 }
 
+let lastFeedReset = 0;
+function resetFeed(force = false) {
+  const img = $('feed');
+  if (!img) return;
+  const now = Date.now();
+  if (!force && now - lastFeedReset < 1500) return;
+  lastFeedReset = now;
+  img.src = `/video_feed?t=${now}`;
+}
+
 async function init() {
   bindEvents();
   checkSecure();
+  const feed = $('feed');
+  if (feed) { feed.onerror = () => resetFeed(); resetFeed(true); }
   try {
     S = await fetch('/api/state').then((r) => r.json());
     render();
@@ -324,6 +336,7 @@ async function init() {
     try {
       S = await fetch('/api/state').then((r) => r.json());
       render();
+      if (S.feed_idle_sec > 6) resetFeed();
     } catch (_) { /* 短暂断连忽略 */ }
   }, 400);
   setInterval(loadReport, 6000);

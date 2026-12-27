@@ -451,6 +451,7 @@ class AppState:
                 "video_ended": self.video_ended,
                 "phone_error": self.phone_error,
                 "phone_connected": (time.monotonic() - self.phone_frame_ts) < 3.0,
+                "feed_idle_sec": round(time.monotonic() - self._last_feed_ts, 1),
                 "recording": self.recording,
                 "recordings": list_recordings(),
                 "detector_backend": self.detector.backend if self.detector else None,

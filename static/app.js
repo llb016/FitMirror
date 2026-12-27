@@ -386,21 +386,37 @@ function bindEvents() {
   });
 }
 
+let lastFeedReset = 0;
+function resetFeed(id = 'feed', force = false) {
+  const img = $(id);
+  if (!img) return;
+  const now = Date.now();
+  if (!force && now - lastFeedReset < 1500) return;
+  lastFeedReset = now;
+  img.src = `/video_feed?t=${now}`;
+}
+
 async function init() {
   bindEvents();
+  const feed = $('feed');
+  if (feed) {
+    feed.onerror = () => resetFeed('feed');
+    resetFeed('feed', true);
+  }
   try {
     const res = await fetch('/api/state');
     state = await res.json();
     render();
     await loadReports();
   } catch (e) {
-    toast('无法连接后端服务，请确认 python app.py 正在运行');
+    toast('无法连接后端服务，请确认 FitMirror 已启动');
   }
   setInterval(async () => {
     try {
       const res = await fetch('/api/state');
       state = await res.json();
       render();
+      if (state.feed_idle_sec > 6) resetFeed('feed');
     } catch (_) { /* 轮询期间短暂断连忽略 */ }
   }, 400);
   setInterval(loadReports, 5000);
